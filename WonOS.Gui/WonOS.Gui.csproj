@@ -1,0 +1,87 @@
+<Project Sdk="Uno.Sdk/6.7.30">
+
+  <!--
+    Uno Platform single project. net10.0-desktop is one build that runs on
+    Windows (Win32), macOS and Linux (X11 / framebuffer), all rendered with
+    Skia. The Uno.Sdk version is pinned above.
+
+      dotnet run -f net10.0-desktop
+  -->
+  <PropertyGroup>
+    <TargetFrameworks>net10.0-desktop</TargetFrameworks>
+    <OutputType>Exe</OutputType>
+    <UnoSingleProject>true</UnoSingleProject>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>WonOS.Gui</RootNamespace>
+    <AssemblyName>WonOS.Gui</AssemblyName>
+
+    <ApplicationTitle>WonOS</ApplicationTitle>
+    <ApplicationId>dev.wonos.gui</ApplicationId>
+    <ApplicationDisplayVersion>1.0</ApplicationDisplayVersion>
+    <ApplicationVersion>1</ApplicationVersion>
+
+    <!-- Nothing extra: SKCanvasElement (service views) ships with every desktop target. -->
+    <UnoFeatures></UnoFeatures>
+  </PropertyGroup>
+
+  <!--
+    The GUI knows nothing about Core: it launches the Shell and speaks the
+    WonOS.Hosting protocol to it. Graphics is for replaying service
+    views' drawings.
+  -->
+  <ItemGroup>
+    <ProjectReference Include="$(WonOSRoot)/Platform/Hosting/WonOS.Hosting.csproj" />
+    <ProjectReference Include="$(WonOSRoot)/Platform/Graphics/WonOS.Graphics.csproj" />
+    <Compile Include="$(WonOSRoot)/Platform/Shared/Shared.LegacyData.cs" Link="Gui.LegacyData.Shared.cs" />
+    <Compile Include="$(WonOSRoot)/Platform/Shared/Shared.Router.*.cs" LinkBase="Router" />
+  </ItemGroup>
+
+  <!--
+    Hot-loaded panels: the GUI compiles against Abstractions, and loads
+    Panels itself at run time (built here too, but not referenced, so it
+    can be rebuilt and swapped while the GUI runs).
+  -->
+  <ItemGroup>
+    <ProjectReference Include="../WonOS.Gui.Abstractions/WonOS.Gui.Abstractions.csproj" />
+    <ProjectReference Include="$(WonOSPanelsProject)" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+  <!--
+    The panel command framework (WonOS.Panels.Commands): the GUI loads each panel package's
+    Commands part (Panels/*/Commands) against it, and shares it with the packages' load contexts.
+  -->
+  <ItemGroup>
+    <ProjectReference Include="../WonOS.Panels.Commands/WonOS.Panels.Commands.csproj" />
+  </ItemGroup>
+
+  <!--
+    The hot-loaded tab bar (WonOS.Gui.Chrome): built here too, not referenced, and loaded by the
+    GUI at run time (Gui.HotChrome) - it reloads on save like the panels, without touching them.
+  -->
+  <ItemGroup>
+    <ProjectReference Include="$(WonOSChromeProject)" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+  <!--
+    Rewrites the compiled panels as they load, so their input hooks go through each panel's pipe
+    (Gui.PanelWeaver). Cecil only reads and writes the assembly's metadata and IL.
+  -->
+  <ItemGroup>
+    <PackageReference Include="Mono.Cecil" Version="0.11.6" />
+  </ItemGroup>
+
+  <!-- The license text the first-run notice shows (Gui.LicenseNotice): the LICENSE.md this build was made from. -->
+  <ItemGroup>
+    <EmbeddedResource Include="../LICENSE.md" LogicalName="WonOS.Gui.LICENSE.md" />
+  </ItemGroup>
+
+  <!-- Baked in as the default Shell path; overridable in Settings. -->
+  <ItemGroup>
+    <AssemblyMetadata Include="WonOSShellProject" Value="$(WonOSShellProject)" />
+    <AssemblyMetadata Include="WonOSPanelsProject" Value="$(WonOSPanelsProject)" />
+    <AssemblyMetadata Include="WonOSChromeProject" Value="$(WonOSChromeProject)" />
+    <AssemblyMetadata Include="WonOSGuiProject" Value="$(MSBuildProjectFullPath)" />
+  </ItemGroup>
+
+</Project>

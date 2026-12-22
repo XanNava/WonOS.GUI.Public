@@ -1,0 +1,8 @@
+{
+  "profiles": {
+    "WonOS.Gui (Desktop)": {
+      "commandName": "Project",
+      "compatibleTargetFramework": "desktop"
+    }
+  }
+}

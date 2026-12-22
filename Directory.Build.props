@@ -1,36 +1,36 @@
 <Project>
 
   <!--
-    Where the main BetterOS solution lives, relative to this one. This is
+    Where the main WonOS solution lives, relative to this one. This is
     the only place the two solutions are tied together; change the paths
-    here (or pass /p:BetterOSRoot=... on the command line) to match your
+    here (or pass /p:WonOSRoot=... on the command line) to match your
     layout. Defaults assume the two solution folders sit side by side:
 
-      <somewhere>/BetterOS/      (Contracts, Graphics, Hosting, Core, Shell, ...)
-      <somewhere>/BetterOSGui/   (this solution)
+      <somewhere>/WonOS/      (Contracts, Graphics, Hosting, Core, Shell, ...)
+      <somewhere>/WonOSGui/   (this solution)
   -->
   <PropertyGroup>
-    <BetterOSRoot Condition="'$(BetterOSRoot)' == ''">$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../BetterOS'))</BetterOSRoot>
+    <WonOSRoot Condition="'$(WonOSRoot)' == ''">$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../WonOS'))</WonOSRoot>
 
     <!--
       The Shell the GUI launches (one process per command window, with
       host). A .csproj runs through "dotnet run"; pointing Settings at the
-      built Shell (BetterOS.Shell.exe on Windows, the BetterOS.Shell
+      built Shell (WonOS.Shell.exe on Windows, the WonOS.Shell
       apphost or its .dll elsewhere) starts much faster.
     -->
-    <BetterOSShellProject Condition="'$(BetterOSShellProject)' == ''">$(BetterOSRoot)/Platform/Shell/BetterOS.Shell.csproj</BetterOSShellProject>
+    <WonOSShellProject Condition="'$(WonOSShellProject)' == ''">$(WonOSRoot)/Platform/Shell/WonOS.Shell.csproj</WonOSShellProject>
 
     <!--
       The hot-loaded panels (visuals + logic) the GUI watches and rebuilds
       while it runs. Lives in this solution.
     -->
-    <BetterOSPanelsProject Condition="'$(BetterOSPanelsProject)' == ''">$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)BetterOS.Gui.Panels/BetterOS.Gui.Panels.csproj'))</BetterOSPanelsProject>
+    <WonOSPanelsProject Condition="'$(WonOSPanelsProject)' == ''">$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)WonOS.Gui.Panels/WonOS.Gui.Panels.csproj'))</WonOSPanelsProject>
 
     <!--
       The hot-loaded tab bar (the strip of tabs, the group bar, the list of tabs) the GUI watches and
       rebuilds while it runs. Lives in this solution.
     -->
-    <BetterOSChromeProject Condition="'$(BetterOSChromeProject)' == ''">$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)BetterOS.Gui.Chrome/BetterOS.Gui.Chrome.csproj'))</BetterOSChromeProject>
+    <WonOSChromeProject Condition="'$(WonOSChromeProject)' == ''">$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)WonOS.Gui.Chrome/WonOS.Gui.Chrome.csproj'))</WonOSChromeProject>
   </PropertyGroup>
 
 </Project>
