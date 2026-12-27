@@ -7,7 +7,7 @@ reloads while it runs: the panels, the tab bar and the panel packages. It never 
 |---|---|
 | Project file | `WonOS.Gui.csproj` (`Uno.Sdk/6.7.30`, `net10.0-desktop`, exe; assembly and namespace `WonOS.Gui`) |
 | References | `WonOS.Hosting`, `WonOS.Graphics`, `WonOS.Gui.Abstractions`, `WonOS.Panels.Commands`; package `Mono.Cecil` 0.11.6 |
-| Builds but does not reference | `WonOS.Gui.Panels` and `WonOS.Gui.Chrome` (`ReferenceOutputAssembly="false"`): it loads them at run time |
+| Builds but does not reference | `WonOS.Gui.Panels` and `WonOS.Gui.Chrome` (`ReferenceOutputAssembly="false"`): it loads them at run time. The panels project is not in this repository: a copy without one still builds and runs |
 | Level | 3, host |
 | Changing it costs | **a GUI restart**: View > Panels > Rebuild and restart GUI, or write `%AppData%\WonOS\Gui\restart-request` |
 
@@ -59,6 +59,10 @@ Panels see the host only through `WonOS.Gui.Abstractions`.
   in `%AppData%\WonOS\Gui` turns it off for the next load.
 - **Shell updates** (`Gui.ShellUpdates`): watches the Shell's sources, trial-builds into a scratch folder, waits until
   nothing is running, counts down 10 seconds and restarts every Shell.
+- **Starting several command windows** (a restored layout, a Shell update): the first Shell, of a window that is showing,
+  builds alone; the others wait for it and then run that build, three at a time (`MainWindow.StartShells`,
+  `CommandPanel.Start(after)`, `ShellSession.PrebuiltGate`; `dotnet run --no-build` and `WONOS_CORE_BUILT`). If the
+  first one fails, or a source was saved since it started, they build one at a time.
 - **Restart without a gap** (`Gui.Handover`): a trial build into `%LocalAppData%\WonOS\gui-builds\a` or `b` (the slot
   that isn't running), the new GUI started with `--handover <pipe>`, and the old one closes only once the new one says
   `ready`.
@@ -66,16 +70,30 @@ Panels see the host only through `WonOS.Gui.Abstractions`.
   `Gui.Instance.cs` claims this GUI's name, `Shared.Router.*.cs` forwards by the `X-WonOS-Instance` header), listening once a key exists. A program asks for a key
   by writing its name to `link-request`; the key is kept DPAPI-protected and only hashes are stored.
 - **First-run license notice** (`Gui.LicenseNotice`): shown before any Shell starts; the text is the `LICENSE.md` beside this
-  project, embedded in the build.
+  project, embedded in the build. The agree button stays off until the text has been scrolled to its end.
 
 ## Files it keeps
 
 `settings.json`, `state.json`, `theme.json`, `gui.log` and the request files live in `WonOS\Gui` under the per-user
 application-data folder (`%AppData%` on Windows, `~/.config` on Linux, `~/Library/Application Support` on macOS).
 Notes for each panel are in `%AppData%\WonOS\notes`, outside any repository.
+Panel packages kept outside this repository are registered in `%AppData%\WonOS\packages` (see `Panels\README.md`).
+
+`close.log` (same folder) says when each window started, from which path, and how each close went: every step and how long it
+took (`Gui.CloseProgress.cs`, which also draws the closing bar). A close with no `closed in` line hung or was ended.
 
 To see what a running GUI is doing without clicking in it: write any text to `%AppData%\WonOS\Gui\state-request` and read
 `app-state.json` (every field of every WonOS object, found by reflection; secrets hidden).
+
+## Export and import the layout
+
+File > **Export layout...** writes one JSON file (`layout-bundle`, version 1) with the window layout and look: `Gui\state.json`, `Gui\settings.json`,
+`Gui\theme.json` and `view-settings.json`, and nothing else (no keys, no databases, no worker files). The layout is saved first. The two
+machine-bound settings (`shellPath`, `effectiveShellPath`) are left out. File > **Import layout...** reads such a file, asks, and only STAGES it
+(`Gui\layout-import`); the next start applies it (`LayoutTransfer.ApplyPendingAtStart`, the first thing `Program.Main` does), after copying what it
+replaces to `Gui\layout-backups\<yyyyMMdd-HHmmss>` (the newest 10 are kept). The exporter's data folder is rewritten to this machine's in every path
+and `Alexander.adb` / `WonOS.adb` to the local name, so the same file moves Alexander's setup into WonOS (which has the same two menu items).
+Files: `Gui.LayoutBundle.cs` (the format: pure code), `Gui.LayoutTransfer.cs` (menu actions and dialogs), `Gui.LayoutFileDialog.cs` (the Windows file dialogs).
 
 ## Rules
 
@@ -87,7 +105,7 @@ To see what a running GUI is doing without clicking in it: write any text to `%A
   beside the settings (as `Gui.PanelApi` does).
 - Build to a scratch folder, never over the running GUI's `bin`: `dotnet build <project> -p:OutDir=<scratch>\`.
 - The panels, the tab bar and the packages are built by the running GUI into their own `obj` folders. A second build of the
-  same project fails with CS2012. Check them with `Tools\Check-Panels.ps1` and `Tools\Check-PanelPackages.ps1` instead.
+  same project fails with CS2012. Build a copy elsewhere to check them.
 
 ## First launch and the terminal command
 

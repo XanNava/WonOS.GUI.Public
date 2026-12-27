@@ -23,6 +23,9 @@ The GUI never touches Core. Each command window launches the Shell with
 `--host` and talks to it over stdin/stdout (WonOS.Hosting); the Shell
 builds, loads and rebuilds Core itself.
 
+This repository is the window and what panels plug into. **It comes with no panels of its own** (the command window's
+view included): make a panel package and register it, as [Panels](Panels/README.md) shows.
+
 ## Requirements
 
 - .NET 10 SDK
@@ -56,12 +59,9 @@ Each project has a `README.md` beside its code.
 |---|---|
 | The host (window, docking, command windows, loading of everything hot) | [WonOS.Gui](WonOS.Gui/README.md) |
 | The contract between the GUI and what it loads | [WonOS.Gui.Abstractions](WonOS.Gui.Abstractions/README.md) |
-| The hot panels | [WonOS.Gui.Panels](WonOS.Gui.Panels/README.md) |
 | The hot tab bar | [WonOS.Gui.Chrome](WonOS.Gui.Chrome/README.md) |
 | The command framework panel packages are built on | [WonOS.Panels.Commands](WonOS.Panels.Commands/README.md) |
-| Panel packages (Git is the first) and their checks | [Panels](Panels/README.md), [Panels/Git](Panels/Git/README.md), [Panels/Tests](Panels/Tests/README.md) |
-| The cloud relay | [WonOS.ProxyServer](WonOS.ProxyServer/README.md) |
-| The phone app | [WonOS.UI.Mobile](WonOS.UI.Mobile/README.md) |
+| How to make and register a panel package | [Panels](Panels/README.md) |
 | The page reader (a Chrome extension) | [WonOS.UI.Browser](WonOS.UI.Browser/README.md) |
 | PowerShell helpers | [Tools](Tools/README.md) |
 

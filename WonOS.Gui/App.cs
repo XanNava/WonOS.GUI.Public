@@ -1,5 +1,7 @@
 using System.Reflection;
 
+using WonOS.Panels.Commands;
+
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -167,9 +169,20 @@ internal static class TaskExtensions {
 
 // Paths baked in at build time from Directory.Build.props (AssemblyMetadata).
 internal static class BuildDefaults {
+	// Overrides the panels project (a test copy, a second setup).
+	public const string PanelsVariable = "WONOS_PANELS_PROJECT";
+
+	private static readonly Lazy<string?> panelsProject = new(FindPanelsProject);
+
 	public static string? ShellProject => Metadata("WonOSShellProject");
 
-	public static string? PanelsProject => Metadata("WonOSPanelsProject");
+	// The panels project: the environment's, else one registered in the package folder (a .panels file holding its
+	// path), else the one baked in. A copy of the app need not have one at all.
+	public static string? PanelsProject => panelsProject.Value;
+
+	// The GUI's own solution folder: what the tab bar, the panels and the packages are built against.
+	public static string? GuiRoot =>
+		(GuiProject ?? Metadata("WonOSPanelsProject")) is { } project ? Path.GetDirectoryName(Path.GetDirectoryName(project)) : null;
 
 	// The tab bar's project; beside the panels one when this build didn't bake it in.
 	public static string? ChromeProject {
@@ -178,13 +191,23 @@ internal static class BuildDefaults {
 				return baked;
 			}
 
-			return PanelsProject is { } panels && Path.GetDirectoryName(panels) is { } folder
-				? Path.GetFullPath(Path.Combine(folder, "..", "WonOS.Gui.Chrome", "WonOS.Gui.Chrome.csproj"))
-				: null;
+			return GuiRoot is { } root ? Path.Combine(root, "WonOS.Gui.Chrome", "WonOS.Gui.Chrome.csproj") : null;
 		}
 	}
 
 	public static string? GuiProject => Metadata("WonOSGuiProject");
+
+	private static string? FindPanelsProject() {
+		var named = Environment.GetEnvironmentVariable(PanelsVariable);
+		var found = !string.IsNullOrWhiteSpace(named) && File.Exists(named)
+			? Path.GetFullPath(named)
+			: PackageDiscovery.RegisteredPaths(PackageCatalog.RegisterFolder, PackageDiscovery.PanelsExtension).FirstOrDefault(File.Exists)
+				?? Metadata("WonOSPanelsProject");
+
+		// Panel code looks for what sits beside its own project; this is how it learns where that is.
+		AppContext.SetData("WonOSPanelsProject", found);
+		return found;
+	}
 
 	private static string? Metadata(string key) {
 		return typeof(BuildDefaults).Assembly

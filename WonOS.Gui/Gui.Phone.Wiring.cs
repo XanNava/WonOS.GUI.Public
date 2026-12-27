@@ -39,8 +39,8 @@ internal sealed class PhoneWiring : IDisposable {
 
 	public bool IsAttached => Volatile.Read(ref backend) is not null;
 
-	// WonOS.GUI\WonOS.UI.Mobile\web (the phone app's own project), found from the panels project (Directory.Build.props bakes
-	// its path in). The old place, WonOS.GUI\Phone\web, is still used when only that one exists.
+	// The phone app's web folder (WonOS.UI.Mobile\web) sits beside the panels project. A Phone\web folder there is
+	// still used when only that one exists.
 	private static string WebRoot() {
 		var panels = BuildDefaults.PanelsProject is { Length: > 0 } project ? Path.GetDirectoryName(project) : null;
 

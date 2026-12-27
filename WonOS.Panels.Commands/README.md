@@ -151,9 +151,7 @@ Used by the GUI host (`WonOS.Gui\Gui.HotPackages.cs`); also useful from tests.
 
 ## Tests
 
-`Panels\Tests\WonOS.Panels.Commands.Tests` (a console project, no test framework) covers parsing, dispatch and
+`WonOS.Panels.Commands.Tests` (a console project, no test framework, kept with the author's packages) covers parsing, dispatch and
 logging, exit codes, secrets, the exe mode, the service-layer face, package discovery, stamps, the log tail, the builder,
 loading command apps (own context, shared framework types, three generations side by side, an unloaded generation
-collected) and the Git package itself. Run it with `Tools\Check-PanelPackages.ps1` from `WonOS.GUI`: it builds
-copies in `%TEMP%` at idle priority and never touches the real `obj` or `bin` folders. Expect `123 passed, 0 failed` (the
-number grows as checks are added).
+collected) and a real package.

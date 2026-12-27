@@ -9,7 +9,7 @@ open, only when you press a button, and sends a short whitelist of fields to Won
 | Level | outside the levels: it talks to the rest only over `http://127.0.0.1:47631` |
 | Loaded by | you, in Chrome (`chrome://extensions`, Developer mode, Load unpacked); nothing installs it for you |
 | Talks to | `WonOS.Service`'s `PageDataReceiver` (`Services\Connections\Connections.PageData.cs`) |
-| Used by | the Services panel (`WonOS.Gui.Panels\Services\`), which shows what was read |
+| Used by | a Services panel, which shows what was read |
 | Changing it costs | reload the extension in Chrome; nothing in WonOS restarts |
 
 Setup, use, the whitelist, what it never does and its limits are in `page-reader\README.md`.

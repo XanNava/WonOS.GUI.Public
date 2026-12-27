@@ -8,24 +8,30 @@ namespace WonOS.Gui;
 
 internal sealed record PackageReport(string Id, string State, string? Loaded, string Disk, int Generation, bool Building, string? Error);
 
-// Panel packages (WonOS.GUI\Panels\<Name>\Commands and \Gui): each part builds and loads on its own, so a save
-// reloads only the panel it belongs to. PackageVersions says which parts are out of date.
+// Panel packages (a <Name> folder holding Commands and Gui projects): each part builds and loads on its own, so a save
+// reloads only the panel it belongs to. PackageVersions says which parts are out of date. They come from
+// WonOS.GUI\Panels and from the registration folder, which is how a package kept anywhere else is added.
 internal sealed class PackageCatalog : IDisposable {
 	private static readonly string[] SourceExtensions = [".cs", ".csproj", ".props", ".xml", ".resx"];
 
+	// Overrides the registration folder (a test copy, a second setup).
+	public const string RegisterVariable = "WONOS_PACKAGES";
+
 	private readonly string? folder;
+	private readonly string register;
 	private readonly string? abstractions;
 	private readonly string? framework;
 	private readonly SemaphoreSlim gate;
 	private readonly Func<bool> interfaceChanged;
 	private readonly PackageVersions versions = new();
 	private readonly FilePanelActionLog actionLog = new(FilePanelActionLog.DefaultFolder);
-	private readonly DotnetBuilder builder = new(DotnetBuild.CleanEnvironment);
+	private readonly DotnetBuilder builder;
 	private readonly ConcurrentDictionary<string, Package> packages = new(StringComparer.OrdinalIgnoreCase);
 	private readonly ConcurrentDictionary<string, int> xamlVersions = new(StringComparer.OrdinalIgnoreCase);
 	private readonly List<HotPanel> instances = [];
 	private readonly object instancesLock = new();
-	private FileSystemWatcher? watcher;
+	private readonly Dictionary<string, FileSystemWatcher> watchers = new(StringComparer.OrdinalIgnoreCase);
+	private int registrationVersion;
 	private PanelLogTail? tail;
 	private bool disposed;
 
@@ -35,6 +41,28 @@ internal sealed class PackageCatalog : IDisposable {
 		framework = frameworkFolder is not null && Directory.Exists(frameworkFolder) ? frameworkFolder : null;
 		gate = buildGate;
 		this.interfaceChanged = interfaceChanged;
+		register = RegisterFolder;
+
+		// A package outside this solution can't use a relative path to what it builds against: it says
+		// $(WonOSGuiRoot), which MSBuild reads from the build's environment.
+		var root = abstractionsFolder is null ? null : Path.GetDirectoryName(abstractionsFolder);
+		builder = new(start => {
+			DotnetBuild.CleanEnvironment(start);
+
+			if (root is not null) {
+				start.Environment["WonOSGuiRoot"] = root;
+			}
+		});
+	}
+
+	public static string RegisterFolder {
+		get {
+			var overridden = Environment.GetEnvironmentVariable(RegisterVariable);
+
+			return Path.TrimEndingDirectorySeparator(Path.GetFullPath(!string.IsNullOrWhiteSpace(overridden)
+				? overridden
+				: Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "WonOS", "packages")));
+		}
 	}
 
 	public IReadOnlyList<HotPanelInfo> Panels { get; private set; } = [];
@@ -109,24 +137,18 @@ internal sealed class PackageCatalog : IDisposable {
 	}
 
 	public void Start() {
-		if (folder is null) {
-			return;
+		try {
+			Directory.CreateDirectory(register);
+		}
+		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
+			Diagnostics.Report("Making the panel package folder", exception, quiet: true);
 		}
 
-		foreach (var layout in PackageDiscovery.Find(folder)) {
+		foreach (var layout in Find()) {
 			packages[layout.Name] = new Package(layout) { Loading = true };
 		}
 
-		watcher = new FileSystemWatcher(folder) {
-			IncludeSubdirectories = true,
-			NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.Size | NotifyFilters.CreationTime
-		};
-
-		watcher.Changed += OnFileEvent;
-		watcher.Created += OnFileEvent;
-		watcher.Renamed += OnFileEvent;
-		watcher.Deleted += OnFileEvent;
-		watcher.EnableRaisingEvents = true;
+		Watch();
 
 		try {
 			tail = new PanelLogTail(FilePanelActionLog.DefaultFolder);
@@ -143,11 +165,7 @@ internal sealed class PackageCatalog : IDisposable {
 	}
 
 	public async Task RefreshAllAsync(bool force) {
-		if (folder is null) {
-			return;
-		}
-
-		var names = PackageDiscovery.Find(folder).Select(layout => layout.Name).Concat(packages.Keys).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+		var names = Find().Select(layout => layout.Name).Concat(packages.Keys).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
 		foreach (var name in names) {
 			await RefreshAsync(name, force);
@@ -155,14 +173,14 @@ internal sealed class PackageCatalog : IDisposable {
 	}
 
 	public async Task RefreshAsync(string name, bool force = false) {
-		if (folder is null || disposed) {
+		if (disposed) {
 			return;
 		}
 
 		await gate.WaitAsync();
 
 		try {
-			var layout = PackageDiscovery.Find(folder).FirstOrDefault(found => string.Equals(found.Name, name, StringComparison.OrdinalIgnoreCase));
+			var layout = Find().FirstOrDefault(found => string.Equals(found.Name, name, StringComparison.OrdinalIgnoreCase));
 
 			if (layout is null) {
 				await DropAsync(name);
@@ -387,27 +405,102 @@ internal sealed class PackageCatalog : IDisposable {
 
 	public void Dispose() {
 		disposed = true;
-		watcher?.Dispose();
+
+		lock (watchers) {
+			foreach (var watcher in watchers.Values) {
+				watcher.Dispose();
+			}
+
+			watchers.Clear();
+		}
+
 		tail?.Dispose();
 	}
 
+	private IReadOnlyList<PackageLayout> Find() {
+		return PackageDiscovery.Find(folder, register);
+	}
+
+	// One watcher for each place packages can be: the two folders, and whatever the registrations point at.
+	private void Watch() {
+		var wanted = new HashSet<string>(PackageDiscovery.RegisteredPaths(register), StringComparer.OrdinalIgnoreCase) { register };
+
+		if (folder is not null) {
+			wanted.Add(folder);
+		}
+
+		lock (watchers) {
+			if (disposed) {
+				return;
+			}
+
+			foreach (var gone in watchers.Keys.Where(path => !wanted.Contains(path) || !Directory.Exists(path)).ToList()) {
+				watchers[gone].Dispose();
+				watchers.Remove(gone);
+			}
+
+			foreach (var path in wanted.Where(path => !watchers.ContainsKey(path) && Directory.Exists(path))) {
+				var watcher = new FileSystemWatcher(path) {
+					IncludeSubdirectories = true,
+					NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.Size | NotifyFilters.CreationTime
+				};
+
+				watcher.Changed += OnFileEvent;
+				watcher.Created += OnFileEvent;
+				watcher.Renamed += OnFileEvent;
+				watcher.Deleted += OnFileEvent;
+				watcher.EnableRaisingEvents = true;
+				watchers[path] = watcher;
+			}
+		}
+	}
+
 	private void OnFileEvent(object sender, FileSystemEventArgs e) {
-		if (disposed || folder is null) {
+		if (disposed) {
 			return;
 		}
 
-		var parts = Path.GetRelativePath(folder, e.FullPath).Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+		var root = ((FileSystemWatcher)sender).Path;
+		var parts = Path.GetRelativePath(root, e.FullPath).Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
 
-		if (parts.Length < 2 || parts.Skip(1).Any(IsOutputFolder)) {
+		if (parts.Any(IsOutputFolder)) {
 			return;
 		}
 
 		var extension = Path.GetExtension(e.FullPath);
+		var topLevel = parts.Length == 1 && (string.Equals(root, register, StringComparison.OrdinalIgnoreCase) || string.Equals(root, folder, StringComparison.OrdinalIgnoreCase));
+
+		// A registration was written or removed, or a whole folder arrived or left: look everywhere again.
+		if (topLevel && (e.ChangeType != WatcherChangeTypes.Changed || extension.Equals(PackageDiscovery.RegistrationExtension, StringComparison.OrdinalIgnoreCase))) {
+			RegistrationSavedAsync().Forget("Looking for panel packages");
+			return;
+		}
 
 		if (extension.Equals(".xaml", StringComparison.OrdinalIgnoreCase)) {
 			XamlSavedAsync(e.FullPath).Forget("Reloading panel visuals");
-		} else if (SourceExtensions.Contains(extension, StringComparer.OrdinalIgnoreCase)) {
-			SourceSavedAsync(parts[0]).Forget($"Rebuilding the {parts[0]} panel package");
+		} else if (SourceExtensions.Contains(extension, StringComparer.OrdinalIgnoreCase) && PackageNameAt(root, e.FullPath, parts) is { } name) {
+			SourceSavedAsync(name).Forget($"Rebuilding the {name} panel package");
+		}
+	}
+
+	private string? PackageNameAt(string root, string path, string[] parts) {
+		var known = packages.Values.FirstOrDefault(package => package.Layout.Folder.Length > 0
+			&& path.StartsWith(Path.TrimEndingDirectorySeparator(package.Layout.Folder) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase));
+
+		if (known is not null) {
+			return known.Layout.Name;
+		}
+
+		return PackageDiscovery.At(root) is { } only ? only.Name : parts.Length > 1 ? parts[0] : null;
+	}
+
+	private async Task RegistrationSavedAsync() {
+		var version = Interlocked.Increment(ref registrationVersion);
+		await Task.Delay(500);
+
+		if (version == Volatile.Read(ref registrationVersion)) {
+			Watch();
+			await RefreshAllAsync(force: false);
 		}
 	}
 
@@ -421,7 +514,7 @@ internal sealed class PackageCatalog : IDisposable {
 	}
 
 	private async Task SourceSavedAsync(string name) {
-		var package = packages.GetOrAdd(name, _ => new Package(new PackageLayout(name, Path.Combine(folder!, name), null, null, [])));
+		var package = packages.GetOrAdd(name, _ => new Package(new PackageLayout(name, "", null, null, [])));
 		var version = Interlocked.Increment(ref package.SourceVersion);
 		await Task.Delay(500);
 

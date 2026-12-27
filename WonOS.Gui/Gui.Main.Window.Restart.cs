@@ -116,7 +116,7 @@ internal sealed partial class MainWindow
 
 		restartAfterShutdown = true;
 		restartFor = change;
-		await ShutdownAsync();
+		await ShutdownAsync("rebuild and restart");
 	}
 
 	// Set while a new GUI is starting: no second restart meanwhile.
@@ -152,7 +152,7 @@ internal sealed partial class MainWindow
 			if (ok) {
 				RestartRequests.Say($"restarted: handed over to process {processId} ({message})");
 				handedOver = true;
-				await ShutdownAsync();
+				await ShutdownAsync("the rebuilt window took over");
 				return;
 			}
 
@@ -340,9 +340,9 @@ internal sealed partial class MainWindow
 	}
 
 	// Every Shell stops before any starts: they all run from one build
-	// output, which "dotnet run" can't rebuild while one still uses it. The
-	// starts then queue (one build at a time) and each window goes back to
-	// its folder and layer, keeping its output.
+	// output, which "dotnet run" can't rebuild while one still uses it. One
+	// builds it (StartShells), the rest then run that, and each window goes
+	// back to its folder and layer, keeping its output.
 	private async Task RestartAllShellsAsync() {
 		var panels = CommandPanels;
 
@@ -352,9 +352,18 @@ internal sealed partial class MainWindow
 		}
 
 		await Task.WhenAll(panels.Select(panel => panel.StopForRestartAsync()));
+		StartShells(panels);
+	}
 
-		foreach (var panel in panels) {
-			panel.Start();
+	// Several Shells to start: the first one builds, alone; the others wait for it and then run its build,
+	// a few at a time (ShellSession), so a layout with many command windows isn't ready one window at a time.
+	private void StartShells(IReadOnlyList<CommandPanel> panels) {
+		// A window that is showing goes first.
+		var showing = dock.Hosts.SelectMany(host => DockManager.Groups(host.Root)).Select(group => group.Selected).ToHashSet();
+		var ordered = panels.OrderByDescending(panel => showing.Contains(panel)).ToList();
+
+		for (var index = 0; index < ordered.Count; index++) {
+			ordered[index].Start(after: index == 0 ? null : ordered[0]);
 		}
 	}
 
@@ -604,12 +613,7 @@ internal sealed partial class MainWindow
 			dock.AddDocument(command);
 		}
 
-		// Shells start one at a time (ShellSession queues them), so each
-		// builds Core without competing with the others.
-		foreach (var command in commands.Values) {
-			command.Start();
-		}
-
+		StartShells([.. commands.Values]);
 		RaiseCommandPanelsChanged();
 		return dock.Panels.Any();
 	}
@@ -740,8 +744,9 @@ internal sealed partial class MainWindow
 
 	// Saves state, then asks every Shell to stop (each disposes Core and
 	// its services cleanly) - views first, then all Shells in parallel -
-	// and only then exits. The window stays responsive throughout.
-	private async Task ShutdownAsync() {
+	// and only then exits. The window stays responsive throughout, showing
+	// how far it is (CloseProgress); close.log keeps each step and its time.
+	private async Task ShutdownAsync(string reason = "the window was closed") {
 		if (shuttingDown) {
 			return;
 		}
@@ -751,58 +756,62 @@ internal sealed partial class MainWindow
 		autoRefresh.Stop();
 		UsageLog.Beat(final: true);
 
+		var panels = dock.Panels.ToList();
+		var recording = recordButton is { IsRecording: true } ? recordButton : null;
+
+		// A step each: the recording, the background helpers, saving the layout, and every panel.
+		var run = new CloseRun(reason, panels.Count + 1 + (handedOver ? 0 : 1) + (recording is null ? 0 : 1));
+		var progress = new CloseProgress(run, Theme);
+		Grid.SetRowSpan(progress, Math.Max(1, root.RowDefinitions.Count));
+		root.Children.Add(progress);
+
+		// Lets the bar be drawn before the first step that holds the UI thread.
+		await Task.Delay(50);
+
 		// A recording still running is finished (its playlist closed) before the window goes - but not waited for long.
-		if (recordButton is { IsRecording: true } recording) {
-			await Task.WhenAny(recording.StopAsync(), Task.Delay(TimeSpan.FromSeconds(10)));
+		if (recording is not null) {
+			await run.StepAsync("Finishing the recording", () => Task.WhenAny(recording.StopAsync(), Task.Delay(TimeSpan.FromSeconds(10))));
 		}
 
-		styleWatcher.Dispose();
-		stateRequests.Dispose();
-		restartRequests.Dispose();
-		phone?.Dispose();
-		link.Dispose();
-		shellUpdates.Dispose();
-		hotPanels.Dispose();
-		hotChrome.Dispose();
+		await run.Step("Stopping background helpers", () => {
+			styleWatcher.Dispose();
+			stateRequests.Dispose();
+			restartRequests.Dispose();
+			phone?.Dispose();
+			link.Dispose();
+			shellUpdates.Dispose();
+			hotPanels.Dispose();
+			hotChrome.Dispose();
+		});
 
 		// Handed over: the new GUI has the layout (saved before it started), and may have changed it since.
 		if (!handedOver) {
-			try {
-				await SaveAllAsync();
-			}
-			catch (Exception exception) {
-				Diagnostics.Report("Saving the layout", exception, quiet: true);
-			}
+			await run.StepAsync("Saving the layout", SaveAllAsync);
 		}
 
-		var panels = dock.Panels.ToList();
 		dock.CloseFloatingWindows();
 
-		await DisposeAllAsync(panels.Where(panel => panel is not CommandPanel));
-		await DisposeAllAsync(panels.OfType<CommandPanel>());
+		await DisposeAllAsync(run, panels.Where(panel => panel is not CommandPanel), "Closing");
+		await DisposeAllAsync(run, panels.OfType<CommandPanel>(), "Stopping the command window");
 
 		// Last of all: the helper waits for this process to end, then builds.
 		if (restartAfterShutdown) {
 			try {
 				GuiRestart.Launch(restartFor);
+				CloseLog.Write("  started the rebuild that opens WonOS again");
 			}
 			catch (Exception exception) {
+				CloseLog.Write($"  the rebuild didn't start - {exception.Message}");
 				Diagnostics.Report("Starting the rebuild", exception, quiet: true);
 			}
 		}
 
+		run.Done();
 		readyToClose = true;
 		Application.Current.Exit();
 	}
 
-	private static async Task DisposeAllAsync(IEnumerable<IPanel> panels) {
-		await Task.WhenAll(panels.Select(async panel => {
-			try {
-				await panel.DisposeAsync();
-			}
-			catch (Exception exception) {
-				Diagnostics.Report($"Closing '{panel.Title}'", exception, quiet: true);
-			}
-		}));
+	private static async Task DisposeAllAsync(CloseRun run, IEnumerable<IPanel> panels, string doing) {
+		await Task.WhenAll(panels.Select(panel => run.StepAsync($"{doing} {panel.Title}", async () => await panel.DisposeAsync())).ToList());
 	}
 }

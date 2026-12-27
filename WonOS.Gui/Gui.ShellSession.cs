@@ -21,8 +21,11 @@ internal sealed record CommandResult(string Action, string? Message, bool Failed
 internal sealed class ShellSession : IAsyncDisposable {
 	// Shells start one at a time, each holding the gate until its Core
 	// build finishes: restoring several command windows would otherwise
-	// launch several builds of the same project at once.
+	// launch several builds of the same project at once. A Shell that runs
+	// a build another one has just made (buildFrom) builds nothing, so a few
+	// of those start together.
 	private static readonly SemaphoreSlim StartGate = new(1, 1);
+	private static readonly SemaphoreSlim PrebuiltGate = new(3, 3);
 	private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false);
 
 	private readonly SemaphoreSlim writeGate = new(1, 1);
@@ -52,19 +55,23 @@ internal sealed class ShellSession : IAsyncDisposable {
 
 	public bool IsRunning => process is not null && !exited;
 
-	// When this Shell was launched ("dotnet run" builds it then): a source
-	// of the Shell's saved after this isn't in it (ShellUpdates).
+	// When what this Shell runs was built: at its launch ("dotnet run" builds
+	// it then), or at the launch of the Shell whose build it runs. A source of
+	// the Shell's saved after this isn't in it (ShellUpdates).
 	public DateTime? StartedUtc { get; private set; }
 
 	// Launches the Shell and waits (asynchronously) until it reports Core
 	// ready or failed, or exits. Metrics and theme go first so service
-	// views lay out correctly from their first frame.
-	public async Task StartAsync(string shellPath, string launchFolder, G.TextMetrics metrics, string theme) {
-		await StartGate.WaitAsync(lifetime.Token);
-		StartedUtc = DateTime.UtcNow;
+	// views lay out correctly from their first frame. buildFrom: the
+	// StartedUtc of a Shell that is ready and whose build is still current -
+	// this one runs that build as it is.
+	public async Task StartAsync(string shellPath, string launchFolder, G.TextMetrics metrics, string theme, DateTime? buildFrom = null) {
+		var gate = buildFrom is null ? StartGate : PrebuiltGate;
+		await gate.WaitAsync(lifetime.Token);
+		StartedUtc = buildFrom ?? DateTime.UtcNow;
 
 		try {
-			var startInfo = CreateStartInfo(shellPath, launchFolder);
+			var startInfo = CreateStartInfo(shellPath, launchFolder, prebuilt: buildFrom is not null);
 
 			try {
 				process = await Task.Run(() => Process.Start(startInfo), lifetime.Token)
@@ -94,7 +101,7 @@ internal sealed class ShellSession : IAsyncDisposable {
 			await Task.WhenAny(startup.Task, Task.Delay(TimeSpan.FromMinutes(5), lifetime.Token));
 		}
 		finally {
-			StartGate.Release();
+			gate.Release();
 		}
 	}
 
@@ -215,6 +222,7 @@ internal sealed class ShellSession : IAsyncDisposable {
 			}
 			catch (OperationCanceledException) {
 				try {
+					CloseLog.Write($"a Shell (process {running.Id}) didn't stop within 5 s and was ended");
 					running.Kill(entireProcessTree: true);
 				}
 				catch {
@@ -229,7 +237,7 @@ internal sealed class ShellSession : IAsyncDisposable {
 
 	// --- process -----------------------------------------------------
 
-	private static ProcessStartInfo CreateStartInfo(string shellPath, string launchFolder) {
+	private static ProcessStartInfo CreateStartInfo(string shellPath, string launchFolder, bool prebuilt) {
 		var startInfo = new ProcessStartInfo {
 			UseShellExecute = false,
 			CreateNoWindow = true,
@@ -246,6 +254,11 @@ internal sealed class ShellSession : IAsyncDisposable {
 			case ".csproj":
 				startInfo.FileName = "dotnet";
 				startInfo.ArgumentList.Add("run");
+
+				if (prebuilt) {
+					startInfo.ArgumentList.Add("--no-build");
+				}
+
 				startInfo.ArgumentList.Add("--project");
 				startInfo.ArgumentList.Add(shellPath);
 				startInfo.ArgumentList.Add("--");
@@ -271,6 +284,13 @@ internal sealed class ShellSession : IAsyncDisposable {
 		// would point "dotnet run" at the wrong MSBuild.
 		ApplyCurrentEnvironment(startInfo.Environment);
 		DotnetBuild.CleanEnvironment(startInfo);
+
+		// Core was just built: the Shell loads it instead of building it (Shell.Program.cs).
+		if (prebuilt) {
+			startInfo.Environment["WONOS_CORE_BUILT"] = "1";
+		} else {
+			startInfo.Environment.Remove("WONOS_CORE_BUILT");
+		}
 
 		// The Shell is part of this GUI's instance (the page reader's front door forwards to it by that name). Set last: a user-level
 		// WONOS_INSTANCE read from the registry above must not rename the Shell away from the GUI.

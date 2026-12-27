@@ -149,6 +149,15 @@
 		<summary>Which half of a package: <c>Commands</c> (what the panel does) or <c>Gui</c> (what it shows). They build, load and reload separately.</summary>
 	</member>
 
+	<member name="PackageAt">
+		<summary>The package in one folder (it has a <c>Commands</c> or <c>Gui</c> project), or nothing. The package is named after the folder.</summary>
+	</member>
+	<member name="PackageFindAll">
+		<summary>The packages under the panels folder, then those in the registration folder, then those its <c>.package</c> files point at. Two packages with one name: the first wins.</summary>
+	</member>
+	<member name="PackageRegisteredPaths">
+		<summary>The paths the <c>.package</c> files (or those of another extension, such as <c>.panels</c>) in the registration folder list, one a line (<c>#</c> starts a comment line). A path may use environment variables and may be a package folder or a folder of packages.</summary>
+	</member>
 	<member name="PackageDiscovery">
 		<summary>Finds the packages under the panels folder: every folder with a <c>Commands</c> or <c>Gui</c> project, except <c>Tests</c>. The panel ids come from the <c>[Panel("id", ...)]</c> attributes in the Gui sources, so they are known before anything has been built.</summary>
 	</member>

@@ -55,6 +55,9 @@ internal sealed class CommandPanel : UserControl, IPanel, ICommandSession, IPane
 	private int running;
 	private bool disposed;
 
+	// Completes once the Shell of the latest Start is ready, or has given up (BuildToShareAsync).
+	private TaskCompletionSource launched = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
 	public CommandPanel(IWorkbench workbench, PanelState? restore, string? folder) {
 		this.workbench = workbench;
 
@@ -160,9 +163,31 @@ internal sealed class CommandPanel : UserControl, IPanel, ICommandSession, IPane
 	// folder/layer have been restored.
 	public Task Ready { get; private set; } = Task.CompletedTask;
 
-	public void Start() {
-		Ready = StartAsync();
+	// after: the window whose Shell goes first when several start together. This one waits for it and
+	// then runs what it built, instead of waiting its turn to build the same thing again.
+	public void Start(CommandPanel? after = null) {
+		var starting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		launched = starting;
+		Ready = StartAsync(after, starting);
 		Ready.Forget("Starting a command window");
+	}
+
+	// For another window to run this one's build: when it was made. Null unless this Shell is ready and
+	// nothing a Shell runs has been saved since.
+	private async Task<DateTime?> BuildToShareAsync() {
+		await launched.Task;
+
+		if (!Session.IsReady || Session.StartedUtc is not { } built) {
+			return null;
+		}
+
+		return (await Task.Run(ShellUpdates.NewestSource)).SavedUtc < built ? built : null;
+	}
+
+	// The Shell this GUI was built beside: the only one whose sources NewestSource looks at.
+	private static bool IsOwnShell(string shellPath) {
+		return BuildDefaults.ShellProject is { } own
+			&& string.Equals(Path.GetFullPath(own), Path.GetFullPath(shellPath), StringComparison.OrdinalIgnoreCase);
 	}
 
 	// Runs a command as if typed (echoed, added to the output). The Shell
@@ -512,7 +537,7 @@ internal sealed class CommandPanel : UserControl, IPanel, ICommandSession, IPane
 		}
 	}
 
-	private async Task StartAsync() {
+	private async Task StartAsync(CommandPanel? after, TaskCompletionSource starting) {
 		var session = Session;
 		status = "Starting the Shell…";
 
@@ -525,11 +550,19 @@ internal sealed class CommandPanel : UserControl, IPanel, ICommandSession, IPane
 			status = "No Shell configured";
 			SetLoading(null);
 			StateUpdated();
+			starting.TrySetResult();
 			return;
 		}
 
 		try {
-			await session.StartAsync(shellPath, launchFolder, workbench.Metrics, workbench.Settings.Theme);
+			var buildFrom = after is not null && IsOwnShell(shellPath) ? await after.BuildToShareAsync() : null;
+
+			// Closed or restarted while it waited: nothing to start (a newer Start has its own).
+			if (disposed || session != Session) {
+				return;
+			}
+
+			await session.StartAsync(shellPath, launchFolder, workbench.Metrics, workbench.Settings.Theme, buildFrom);
 		}
 		catch (Exception exception) {
 			Append(exception.Message, CommandLineKind.Error);
@@ -541,6 +574,9 @@ internal sealed class CommandPanel : UserControl, IPanel, ICommandSession, IPane
 
 			StateUpdated();
 			return;
+		}
+		finally {
+			starting.TrySetResult();
 		}
 
 		if (session != Session || !session.IsReady) {

@@ -1,30 +1,170 @@
 # Panel packages
 
-A **panel package** is how a panel is built from now on: everything the panel *does* is a terminal command, and
-everything it *shows* is a separate view that asks for those commands. A package is one folder here:
+WonOS.Gui is the window and what panels plug into. **It comes with no panels of its own**: you make a **panel
+package** and **register** it.
+
+A package is one folder, named after the panel, holding two projects:
 
 ```
-Panels\
-  README.md                       this file
-  Git\                            one package
-    README.md                     its own notes
-    Commands\                     the command package: an exe
-      WonOS.Panel.Git.csproj    net10.0, references WonOS.Panels.Commands
-      Program.cs                    one line: PanelCommandProgram.RunAsync(new GitCommands(), args)
-      GitCommands.cs                the commands (a PanelCommandApp)
-      GitRepo.cs                    the logic they use
-      Docs\Git.xml                  XML descriptions of the classes
-    Gui\                          the GUI package: what is shown inside WonOS
-      WonOS.Panel.Git.Gui.csproj  net10.0-desktop, references WonOS.Gui.Abstractions
-      GitPanel.cs                   the [Panel] logic (a PanelLogic)
-      GitPanel.xaml                 the visuals; read from disk at run time, not compiled
-      Docs\Git.Gui.xml
-  Tests\                          the checks for the framework and the packages (not a package)
+Notes\
+  Commands\                     what the panel does: an exe
+    WonOS.Panel.Notes.csproj
+    Program.cs
+    NotesCommands.cs
+  Gui\                          what is shown inside WonOS
+    WonOS.Panel.Notes.Gui.csproj
+    NotesPanel.cs
+    NotesPanel.xaml             read from disk at run time, not compiled
 ```
 
-The two parts are **separate projects that build, load and reload separately**. They share no compile-time type: the
-view calls `Host.Commands.RunAsync([...])` and reads back text or JSON. The framework they are built on is
-`WonOS.Panels.Commands` (see its README); where packages sit among the other projects is in `LAYERS.md`.
+The two parts **build, load and reload separately**. They share no compile-time type: the view calls
+`Host.Commands.RunAsync([...])` and reads back text or JSON. The framework they are built on is
+`WonOS.Panels.Commands` (see its README).
+
+## Registering
+
+The GUI looks in this folder (`WonOS.GUI\Panels`) and in `%AppData%\WonOS\packages`
+(`WONOS_PACKAGES` moves it; the GUI makes it at start). Keep your package wherever you like and either:
+
+- put the package folder itself in `%AppData%\WonOS\packages`, or
+- put a text file there named `<anything>.package` with one path a line (`#` starts a comment; environment variables
+  work). A path is a package folder, or a folder that holds packages.
+
+The running GUI picks up a new or removed registration by itself. Two packages with one name: this folder wins, then
+the registration folder, then the `.package` files. A registered package runs inside WonOS and can do whatever
+WonOS can: register only code you trust.
+
+A whole project of panels (one assembly, `net10.0-desktop`, assembly name `WonOS.Gui.Panels`) can be registered the
+same way: a `<anything>.panels` file holding the path of its `.csproj` (read when the GUI starts).
+
+## A whole package
+
+The project files say `$(WonOSGuiRoot)`, which the GUI sets when it builds, so the package can live anywhere.
+
+`Notes\Commands\WonOS.Panel.Notes.csproj`
+
+```xml
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(WonOSGuiRoot)\WonOS.Panels.Commands\WonOS.Panels.Commands.csproj" />
+  </ItemGroup>
+</Project>
+```
+
+`Notes\Commands\Program.cs`
+
+```csharp
+using WonOS.Panels.Commands;
+
+return await PanelCommandProgram.RunAsync(new NotesCommands(), args);
+```
+
+`Notes\Commands\NotesCommands.cs`
+
+```csharp
+using WonOS.Panels.Commands;
+
+public sealed class NotesCommands : PanelCommandApp {
+    public override string Name => "notes";
+    public override string Description => "Reads the notes in a folder.";
+
+    protected override void Define(PanelCommandBuilder commands) {
+        commands
+            .Run("list", "Lists the note files in a folder.", ListAsync,
+                PanelFlag.Value("--path", "Folder to read."))
+            .Gui("clear", "Empties the panel.");
+    }
+
+    private static Task<PanelCommandResult> ListAsync(PanelCommandContext context, CancellationToken cancellationToken) {
+        var folder = context.Value("--path", Directory.GetCurrentDirectory());
+
+        if (!Directory.Exists(folder)) {
+            return Task.FromResult(PanelCommandResult.Fail($"There is no folder {folder}."));
+        }
+
+        var names = Directory.EnumerateFiles(folder, "*.txt").Select(file => Path.GetFileName(file));
+        return Task.FromResult(PanelCommandResult.Ok(string.Join(Environment.NewLine, names)));
+    }
+}
+```
+
+`Notes\Gui\WonOS.Panel.Notes.Gui.csproj`
+
+```xml
+<Project Sdk="Uno.Sdk/6.7.30">
+  <PropertyGroup>
+    <TargetFrameworks>net10.0-desktop</TargetFrameworks>
+    <OutputType>Library</OutputType>
+    <UnoSingleProject>true</UnoSingleProject>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UnoFeatures></UnoFeatures>
+    <!-- Keeps Uno from compiling the .xaml files as pages. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);**\*.xaml</DefaultItemExcludes>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(WonOSGuiRoot)\WonOS.Gui.Abstractions\WonOS.Gui.Abstractions.csproj" />
+  </ItemGroup>
+</Project>
+```
+
+`Notes\Gui\NotesPanel.cs`
+
+```csharp
+using WonOS.Gui.Panels;
+
+using Microsoft.UI.Xaml.Controls;
+
+[Panel("notes", "Notes", Xaml = "NotesPanel.xaml", Icon = 0xE70B, Group = PanelGroup.Application)]
+public sealed class NotesPanel : PanelLogic {
+    protected override void OnAttached() {
+        Load();
+    }
+
+    private async void Load() {
+        var answer = Host.Commands is { } commands
+            ? await commands.RunAsync(["list", "--path=" + Host.ActiveFolder])
+            : new PanelCommandOutput(1, "No commands.");
+        Part<TextBlock>("Body").Text = answer.Text;
+    }
+
+    // Commands marked Gui arrive here; flag names come without the dashes.
+    public override Task<string?> OnGuiCommandAsync(string command, IReadOnlyDictionary<string, string> arguments) {
+        if (command != "clear") {
+            return base.OnGuiCommandAsync(command, arguments);
+        }
+
+        Part<TextBlock>("Body").Text = "";
+        return Task.FromResult<string?>(null);
+    }
+}
+```
+
+`Notes\Gui\NotesPanel.xaml`
+
+```xml
+<Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Padding="6">
+  <TextBlock x:Name="Body" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+</Grid>
+```
+
+Then register it and the panel appears in View > Panels. Read the panel's status line if it doesn't.
+
+Things to know:
+
+- `Name` in the commands is the log file's name and **should equal the `[Panel]` id of the package's main panel**: that
+  is how a panel-only command finds the open window.
+- A panel id must be a string literal in `[Panel("id", ...)]`: the GUI finds ids by reading the sources.
+- The Commands part has no host and can't call Core. Work that is a Core named call stays in the view (`Host.CallAsync`).
+- Never hand a type of your own to a static cache (a serializer, a shared value). Build JSON from a
+  `Dictionary<string, string?>`. See the framework README.
 
 ## What the GUI does with a package
 
@@ -36,138 +176,22 @@ view calls `Host.Commands.RunAsync([...])` and reads back text or JSON. The fram
 | break the build | the last good version keeps running; the panel's status line shows the compiler errors |
 | change the panel interface or the framework | the packages can't build against it until the GUI is rebuilt and restarted (the panel says so); View > Panels > Rebuild and restart GUI |
 | run a command (from the panel, an exe or a script) | one line is appended to `%AppData%\WonOS\panels\logs\<name>.jsonl`; the panel's **output pane** shows it |
-| View > Panels > Rebuild panels | rebuilds the panels project and then every part of every package, whether or not it changed |
+| View > Panels > Rebuild panels | rebuilds every part of every package, whether or not it changed |
 
-A package's panel wins over a panel of the same `[Panel]` id in `WonOS.Gui.Panels`, so a panel can move over without
-a gap: build the package, check it, then delete the old one.
+A package's panel wins over a panel of the same `[Panel]` id in a registered panels project.
+
+**Never `dotnet build` a package yourself while the GUI is running**: the GUI rebuilds the same `obj\` on every save and
+the loser fails with CS2012. With the GUI closed, pass the root: `-p:WonOSGuiRoot=<this WonOS.GUI folder>`.
 
 ## Running a package from a terminal
 
-Its exe is built by the GUI into `Panels\<Name>\Commands\bin\Debug\net10.0\`:
+Its exe is built by the GUI into `<package>\Commands\bin\Debug\net10.0\`:
 
 ```powershell
-.\WonOS.Panel.Git.exe                       # lists the commands
-.\WonOS.Panel.Git.exe help repo             # one command's flags
-.\WonOS.Panel.Git.exe repo --path=C:\work --json
+.\WonOS.Panel.Notes.exe                       # lists the commands
+.\WonOS.Panel.Notes.exe help list             # one command's flags
+.\WonOS.Panel.Notes.exe list --path=C:\work
 ```
 
 Exit code 0 is ok, 1 failed, 2 rejected (a wrong call), 3 not delivered (a panel-only command with no panel window to
 send it to). The result is also in the log, with who asked (`exe`, `gui`, `terminal`, `script`).
-
-## Writing a new package
-
-1. **Copy `Git`** to `Panels\<Name>` and rename: the folder, the two project files (`WonOS.Panel.<Name>.csproj`
-   and `WonOS.Panel.<Name>.Gui.csproj`), their `RootNamespace` and `AssemblyName`, and the namespaces.
-2. **Commands**: derive `PanelCommandApp`. `Name` is the log file's name and **should equal the `[Panel]` id of the
-   package's main panel**: that is how a panel-only command finds the open window. Declare each command in `Define`
-   with `Run` (the package does the work) or `Gui` (it only changes what the panel shows):
-
-   ```csharp
-   using WonOS.Panels.Commands;
-
-   public sealed class NotesCommands : PanelCommandApp {
-       public override string Name => "notes";
-       public override string Description => "Reads the notes in a folder.";
-
-       protected override void Define(PanelCommandBuilder commands) {
-           commands
-               .Run("list", "Lists the note files in a folder.", ListAsync,
-                   PanelFlag.Value("--path", "Folder to read."),
-                   PanelFlag.Switch("--json", "Print the answer as JSON."))
-               .Gui("open", "Opens one note in the panel.", PanelFlag.Value("--name", "The note's file name."));
-       }
-
-       private static Task<PanelCommandResult> ListAsync(PanelCommandContext context, CancellationToken cancellationToken) {
-           var folder = context.Value("--path", Directory.GetCurrentDirectory());
-
-           if (!Directory.Exists(folder)) {
-               return Task.FromResult(PanelCommandResult.Fail($"There is no folder {folder}."));
-           }
-
-           var names = Directory.EnumerateFiles(folder, "*.txt").Select(file => Path.GetFileName(file));
-           return Task.FromResult(PanelCommandResult.Ok(string.Join(Environment.NewLine, names)));
-       }
-   }
-   ```
-
-3. **Gui**: a `PanelLogic` with a `[Panel("notes", "Notes", Xaml = "NotesPanel.xaml", Icon = ..., Group = ...)]`. Ask the
-   commands, then draw the answer. Handle each `Gui` command in `OnGuiCommandAsync` and send anything else to the base,
-   which throws "doesn't handle":
-
-   ```csharp
-   protected override void OnAttached() { Load(); }
-
-   private async void Load() {
-       var answer = Host.Commands is { } commands ? await commands.RunAsync(["list", "--json"]) : new PanelCommandOutput(1, "No commands.");
-       Part<TextBlock>("Body").Text = answer.Text;
-   }
-
-   public override Task<string?> OnGuiCommandAsync(string command, IReadOnlyDictionary<string, string> arguments) {
-       if (command != "open") {
-           return base.OnGuiCommandAsync(command, arguments);
-       }
-
-       // flag names arrive without the dashes: arguments["name"]
-       return Task.FromResult<string?>(null);
-   }
-   ```
-
-4. **No inline comments.** Describe each class once in `Docs\<Name>.xml` and point to it:
-   `/// <include file="Docs/Notes.xml" path="docs/member[@name='NotesCommands']/*" />`. A longer explanation goes in the
-   package's `README.md`.
-5. **Save.** Nothing is registered anywhere: the GUI finds the folder, builds both parts, and the panel appears in
-   View > Panels. Read the panel's status line if it doesn't.
-6. **Check it** with `Tools\Check-PanelPackages.ps1` (below). Add checks to `Tests\` for what the commands do.
-7. **Write the package's `README.md`** (copy `Git\README.md`): what it is, its commands, what its panel shows.
-
-## Moving a panel over from `WonOS.Gui.Panels`
-
-Sixteen panels are still there (see the list below). Move them one at a time:
-
-1. Sort what the panel does. Reading and writing files, computing, parsing, calling programs: **commands**. Drawing,
-   focus, selection, scroll position, which tab is open: the **view**; anything the user (or a script) should be able
-   to do to the view without a mouse becomes a `Gui` command.
-2. Move the logic that needs no Uno types into the Commands project and give each action a command. Commands return
-   text, or JSON for the view to read.
-3. Rewrite the panel to call the commands and draw the results. Keep its `[Panel]` id so saved layouts still find it.
-4. When it works, delete the old panel files. Strip the comments as you go, with the descriptions in `Docs\*.xml`.
-5. Run `Tools\Check-PanelPackages.ps1`, save, and look at the panel and its output pane.
-
-Know before you start:
-
-- **The shared helpers are in the old project.** `PanelKit`, `TableView`, `ScrollArea`, `PanelKeys` and the rest of
-  `WonOS.Gui.Panels\Shared` aren't visible to a package, which references only `WonOS.Gui.Abstractions`. A panel
-  that needs them waits for a decision on where they live.
-- **The Commands part has no host.** It can't call Core. Work that is a Core named call stays in the view
-  (`Host.CallAsync`); that call is not in the action log yet.
-- **A panel id must be a string literal** in `[Panel("id", ...)]`; the GUI finds ids by reading the sources.
-- **Never hand a type of your own to a static cache** (a serializer, a shared value). Build JSON from a
-  `Dictionary<string, string?>`. See the framework README.
-
-## Checking
-
-```powershell
-.\Tools\Check-PanelPackages.ps1
-```
-
-Run from `WonOS.GUI`. It copies the framework, the panel interface, Contracts and `Panels\` to `%TEMP%`, builds every
-package part and the tests at idle priority, runs the tests, and prints `N passed, M failed` (exit code 1 on any
-failure). It writes nothing in the real tree, so it is safe while the GUI runs. **Never `dotnet build` a package project
-yourself while the GUI is running**: the GUI rebuilds the same `obj\` on every save and the loser fails with CS2012.
-
-## Packages today
-
-| Package | Panel id | Commands | What the panel shows |
-|---|---|---|---|
-| `Git` | `git` | `repo`, `show` (panel-only) | which repository the picked folder is in |
-
-Still in `WonOS.Gui.Panels` (not packages yet): `command` (command window), `database`, `editor` (Text editor),
-`files`, `folders` (Storage), `hardware.audio.playback`, `hardware.audio.recording`, `projects`, `relay`, `security`,
-`services`, `user`, `users`, `permissions`, `worker`, `workers`.
-
-## Not done
-
-- The other panels (above).
-- A route for a program **outside** the GUI to send a panel-only command to a running window (a Core `/panel` command
-  and a Link endpoint). Until then such a command run from the exe alone ends as "not delivered".
-- A place for the helpers every panel uses (see above).

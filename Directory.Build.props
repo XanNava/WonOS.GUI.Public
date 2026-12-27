@@ -22,7 +22,9 @@
 
     <!--
       The hot-loaded panels (visuals + logic) the GUI watches and rebuilds
-      while it runs. Lives in this solution.
+      while it runs. Not part of this solution: a panels project kept
+      elsewhere is registered at run time (a .panels file in the package
+      folder), and this path is only the fallback.
     -->
     <WonOSPanelsProject Condition="'$(WonOSPanelsProject)' == ''">$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)WonOS.Gui.Panels/WonOS.Gui.Panels.csproj'))</WonOSPanelsProject>
 

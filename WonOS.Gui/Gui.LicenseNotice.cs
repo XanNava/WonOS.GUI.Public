@@ -10,8 +10,9 @@ namespace WonOS.Gui;
 // The license notice. Shown before anything else starts (no layout, no Shell) the first time
 // WonOS runs, and again whenever the license version changes. It shows the full text of
 // LICENSE.md, which is embedded in this build (WonOS.Gui.csproj), so it is always the text
-// this build was released with. "I agree" is remembered in license-accepted.json beside
-// settings.json; "Exit" closes WonOS. File > License shows the text again, read-only.
+// this build was released with. "I agree" stays off until that text has been scrolled to its end,
+// and is remembered in license-accepted.json beside settings.json; "Exit" closes WonOS.
+// File > License shows the text again, read-only.
 //
 // Agreeing here is not a license to use WonOS: that is granted by the author on request
 // (LICENSE.md, section 3). The notice only makes sure the terms are read first.
@@ -47,21 +48,29 @@ internal static class LicenseNotice {
 	}
 
 	private static async Task<bool> ShowAsync(XamlRoot? root, LicenseText license, bool mustAgree) {
-		var body = new StackPanel { Spacing = 12, HorizontalAlignment = HorizontalAlignment.Stretch };
-		body.Children.Add(new TextBlock { Text = Summary, TextWrapping = TextWrapping.Wrap });
-		body.Children.Add(new ScrollViewer {
+		var text = new TextBlock { Text = license.Shown, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
+		var window = new ScrollViewer {
 			Height = 340,
 			VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
 			HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
 			Padding = new Thickness(0, 0, 12, 0),
-			Content = new TextBlock { Text = license.Shown, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true }
-		});
+			Content = text
+		};
+		var unread = new TextBlock { Text = "Scroll to the bottom of the license to be able to agree to it.", TextWrapping = TextWrapping.Wrap, Opacity = 0.7 };
+		var body = new StackPanel { Spacing = 12, HorizontalAlignment = HorizontalAlignment.Stretch };
+		body.Children.Add(new TextBlock { Text = Summary, TextWrapping = TextWrapping.Wrap });
+		body.Children.Add(window);
+
+		if (mustAgree) {
+			body.Children.Add(unread);
+		}
 
 		var dialog = new ContentDialog {
 			Title = mustAgree ? "Read the license before you use WonOS" : $"WonOS license (version {license.Version})",
 			Content = body,
 			PrimaryButtonText = mustAgree ? "I have read it and agree" : "",
 			CloseButtonText = mustAgree ? "Exit WonOS" : "Close",
+			IsPrimaryButtonEnabled = false,
 
 			// Enter must not agree for you.
 			DefaultButton = mustAgree ? ContentDialogButton.None : ContentDialogButton.Close,
@@ -71,6 +80,25 @@ internal static class LicenseNotice {
 		// A dialog stops at 548 wide, which clipped the text on the right. The body now fills the dialog,
 		// and the dialog may grow to read the license in (it still shrinks to a narrow window).
 		dialog.Resources["ContentDialogMaxWidth"] = 720.0;
+
+		if (mustAgree) {
+			// Agreeing takes going through the license. Nothing counts until the text is laid out: before that
+			// there seems to be nothing to scroll.
+			void ReadToEnd() {
+				if (text.ActualHeight <= 0 || window.ViewportHeight <= 0) {
+					return;
+				}
+
+				if (text.ActualHeight <= window.ViewportHeight || window.ScrollableHeight > 0 && window.VerticalOffset >= window.ScrollableHeight - 4) {
+					dialog.IsPrimaryButtonEnabled = true;
+					unread.Visibility = Visibility.Collapsed;
+				}
+			}
+
+			window.ViewChanged += (_, _) => ReadToEnd();
+			window.SizeChanged += (_, _) => ReadToEnd();
+			text.SizeChanged += (_, _) => ReadToEnd();
+		}
 
 		return await Diagnostics.ShowDialogAsync(dialog) == ContentDialogResult.Primary;
 	}

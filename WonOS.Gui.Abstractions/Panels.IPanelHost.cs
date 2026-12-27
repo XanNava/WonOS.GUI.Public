@@ -192,6 +192,9 @@ public static class SharedKeys {
 	// string: the folder picked in the Folders panel. The GUI remembers it
 	// between runs and posts the remembered one at start.
 	public const string ExplorerFolder = "explorer.folder";
+
+	// ShownRow: the row the value reader (the Values panel) shows (PanelLogic.ShowRow).
+	public const string Row = "row.shown";
 }
 
 // An AI answer, with what it used. Tokens are estimates when Estimated;

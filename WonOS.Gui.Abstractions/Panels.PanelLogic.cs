@@ -68,6 +68,12 @@ public abstract class PanelLogic : IDisposable {
 	protected abstract void OnAttached();
 
 	public virtual void Dispose() {
+		// A row shown by this instance runs its code: the value reader must let go of it.
+		if (shown is not null && host is not null && ReferenceEquals(host.Shared.Read<ShownRow>(SharedKeys.Row), shown)) {
+			host.Shared.Post(SharedKeys.Row, null);
+		}
+
+		shown = null;
 		GC.SuppressFinalize(this);
 	}
 
@@ -94,6 +100,17 @@ public abstract class PanelLogic : IDisposable {
 	// tell the caller, or null; throw to say it couldn't be done. Not handling it is an error.
 	public virtual Task<string?> OnGuiCommandAsync(string command, IReadOnlyDictionary<string, string> arguments) {
 		throw new NotSupportedException($"The {GetType().Name} panel doesn't handle '{command}'.");
+	}
+
+	// --- the value reader ------------------------------------------------------------
+
+	private ShownRow? shown;
+
+	// Shows a row in the value reader (the Values panel), opening it when it isn't. read gives the row's form as it is now.
+	protected void ShowRow(Func<Task<RowForm?>> read) {
+		shown = new ShownRow(read);
+		Host.Shared.Post(SharedKeys.Row, shown);
+		Host.ShowPanel("values");
 	}
 
 	// --- loading and user input ----------------------------------------------------

@@ -26,6 +26,8 @@ hot-loaded part.
 | `Panels.IPanelInput.cs` | `IPanelInput`, `PanelInputKind`, `PanelInput`: the user-input pipe |
 | `Panels.PanelInputHooks.cs` | `PanelInputHooks`: what the woven `+=` subscriptions call |
 | `Panels.PanelSettings.cs` | `PanelSettingsPage`, `PanelSetting`, `PanelIcon`: the gear's pages |
+| `Panels.Rows.cs` | `TableRow`, `TableCell`, `PageRow` with `PageSet` / `PageGroup` / `RowPage`, and `ShownRow`: the rows of a panel's table |
+| `Panels.RowForm.cs` | `RowForm`, `RowField`, `RowChoice`: a row's values, for the value reader, a page or a dialog |
 | `Panels.PanelTabIcon.cs` | `PanelGroup` (`System`, `Application`, `Automation`) and `PanelTabIcon` |
 | `Chrome.TabBar.cs` | `ITabBarFactory`, `ITabBar`, `ITabBarHost`, `ITabDragHost` (the pointer side of a tab drag reports through it), `TabBarModel`, `TabEntry`, `TabCommand`: everything the GUI and the tab bar know of each other |
 
@@ -40,7 +42,7 @@ Segoe MDL2 Assets) and `Group`, `Documents`. The `id` is what the saved layout r
 
 `PanelLogic` gives a panel `View`, `Host`, `Part<T>(name)`, `OptionalPart<T>(name)` and `PartOf<T>(root, name)` to find
 elements by `x:Name`, and virtual hooks: `TabIcon`, `SettingsPage`, `SettingsKey`, `CanRefresh` / `RefreshAsync`, `IsLocked`,
-`CanCloseAsync`, `OnSettingChanged`, and `OnGuiCommandAsync` for a package's panel-only commands (the base throws
+`CanCloseAsync`, `OnSettingChanged`, `ShowRow` (put a row in the value reader), and `OnGuiCommandAsync` for a package's panel-only commands (the base throws
 `NotSupportedException`). Use `OptionalPart` for anything new, so an older `.xaml` still loads.
 
 `IPanelHost` is the whole of what a panel may ask of the GUI. The main groups:

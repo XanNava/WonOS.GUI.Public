@@ -140,6 +140,10 @@ internal sealed partial class MainWindow : IWorkbench {
 		root.Children.Add(dock.Main);
 		window.Content = root;
 
+		// The path says which copy of WonOS this window is.
+		CloseLog.Write($"started: {Environment.ProcessPath}");
+		AppDomain.CurrentDomain.ProcessExit += (_, _) => CloseLog.Write(readyToClose ? "process ended" : "process ended before the close finished");
+
 		// Any input in the window counts as the user being here (handled events too).
 		root.AddHandler(UIElement.PointerPressedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, e) => UserInput(e.OriginalSource)), true);
 		root.AddHandler(UIElement.PointerMovedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, e) => UserInput(e.OriginalSource)), true);
@@ -255,6 +259,7 @@ internal sealed partial class MainWindow : IWorkbench {
 		// stop by themselves when the GUI's end of their pipe closes.
 		window.Closed += (_, _) => {
 			if (!shuttingDown) {
+				CloseLog.Write("the window closed without the close steps: saving what can be saved");
 				SaveAllAsync().Forget("Saving on close");
 			}
 		};
@@ -290,7 +295,7 @@ internal sealed partial class MainWindow : IWorkbench {
 		}
 
 		if (!agreed) {
-			await ShutdownAsync();
+			await ShutdownAsync("the license wasn't agreed to");
 			return;
 		}
 
@@ -580,10 +585,10 @@ internal sealed partial class MainWindow : IWorkbench {
 		file.Items.Add(new MenuFlyoutSeparator());
 		file.Items.Add(MenuEntry("Save layout now", () => SaveAllAsync().Forget("Saving the layout")));
 		file.Items.Add(MenuEntry("Export layout\u2026", () => LayoutTransfer.ExportAsync(root.XamlRoot, SaveAllAsync).Forget("Exporting the layout")));
-		file.Items.Add(MenuEntry("Import layout\u2026", () => LayoutTransfer.ImportAsync(root.XamlRoot, ShutdownAsync).Forget("Importing the layout")));
+		file.Items.Add(MenuEntry("Import layout\u2026", () => LayoutTransfer.ImportAsync(root.XamlRoot, () => ShutdownAsync("a layout was imported")).Forget("Importing the layout")));
 		file.Items.Add(MenuEntry("License", () => LicenseNotice.ViewAsync(root.XamlRoot).Forget("Showing the license")));
 		file.Items.Add(new MenuFlyoutSeparator());
-		file.Items.Add(MenuEntry("Exit", () => ShutdownAsync().Forget("Closing WonOS")));
+		file.Items.Add(MenuEntry("Exit", () => ShutdownAsync("File > Exit").Forget("Closing WonOS")));
 
 		var view = new MenuBarItem { Title = "View" };
 		view.Items.Add(MenuEntry("Files", () => ShowTool(PanelKinds.Files)));

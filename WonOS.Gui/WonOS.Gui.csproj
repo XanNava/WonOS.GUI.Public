@@ -44,7 +44,7 @@
   -->
   <ItemGroup>
     <ProjectReference Include="../WonOS.Gui.Abstractions/WonOS.Gui.Abstractions.csproj" />
-    <ProjectReference Include="$(WonOSPanelsProject)" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="$(WonOSPanelsProject)" ReferenceOutputAssembly="false" Condition="Exists('$(WonOSPanelsProject)')" />
   </ItemGroup>
 
   <!--

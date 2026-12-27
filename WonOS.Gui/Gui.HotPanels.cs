@@ -63,17 +63,17 @@ internal sealed partial class PanelCatalog : IDisposable {
 		if (projectPath is { Length: > 0 } && File.Exists(projectPath)) {
 			project = Path.GetFullPath(projectPath);
 			folder = Path.GetDirectoryName(project);
-
-			// Abstractions (the shared panel interface) sits beside Panels.
-			var abstractions = Path.GetFullPath(Path.Combine(folder!, "..", "WonOS.Gui.Abstractions"));
-			interfaceFolder = Directory.Exists(abstractions) ? abstractions : null;
 		}
 
-		// Panel packages (Panels\<Name>\Commands and \Gui) sit beside the panels project too.
+		// The panel interface and the package framework are the GUI's, wherever the panels project is (or if this copy
+		// has none). Packages sit in the GUI's Panels folder or are registered from anywhere else.
+		var root = BuildDefaults.GuiRoot;
+		var abstractions = root is null ? null : Path.Combine(root, "WonOS.Gui.Abstractions");
+		interfaceFolder = Directory.Exists(abstractions) ? abstractions : null;
 		packages = new PackageCatalog(
-			folder is null ? null : Path.GetFullPath(Path.Combine(folder, "..", "Panels")),
+			root is null ? null : Path.Combine(root, "Panels"),
 			interfaceFolder,
-			folder is null ? null : Path.GetFullPath(Path.Combine(folder, "..", "WonOS.Panels.Commands")),
+			root is null ? null : Path.Combine(root, "WonOS.Panels.Commands"),
 			buildGate,
 			() => InterfaceChangedSinceStart() is not null);
 
@@ -190,8 +190,9 @@ internal sealed partial class PanelCatalog : IDisposable {
 	// background if the sources have changed since.
 	public void Start() {
 		if (project is null || folder is null) {
-			Error = $"The panels project wasn't found ({BuildDefaults.PanelsProject ?? "not set"}). It's set in Directory.Build.props (WonOSPanelsProject).";
+			Error = $"No panels project ({BuildDefaults.PanelsProject ?? "not set"}). Register one with a .panels file in {PackageCatalog.RegisterFolder}, or set WonOSPanelsProject in Directory.Build.props.";
 			StatusChanged?.Invoke();
+			packages.Start();
 			return;
 		}
 
@@ -224,7 +225,7 @@ internal sealed partial class PanelCatalog : IDisposable {
 		// An interface change usually comes with a change to the GUI's side
 		// of it (PanelHost), so while one is waiting, saving the GUI's own
 		// sources tries the restart again too.
-		var gui = Path.GetFullPath(Path.Combine(folder, "..", "WonOS.Gui"));
+		var gui = BuildDefaults.GuiRoot is { } root ? Path.Combine(root, "WonOS.Gui") : null;
 
 		if (Directory.Exists(gui)) {
 			guiWatcher = new FileSystemWatcher(gui) {
@@ -495,6 +496,11 @@ internal sealed partial class PanelCatalog : IDisposable {
 		}
 
 		DotnetBuild.CleanEnvironment(start);
+
+		// A panels project kept outside this solution refers to it as $(WonOSGuiRoot).
+		if (BuildDefaults.GuiRoot is { } guiRoot) {
+			start.Environment["WonOSGuiRoot"] = guiRoot;
+		}
 
 		using var process = Process.Start(start) ?? throw new InvalidOperationException("Couldn't start dotnet.");
 		var output = process.StandardOutput.ReadToEndAsync();
