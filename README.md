@@ -1,5 +1,7 @@
 # WonOS.Gui (Uno Platform)
 
+**Download coming soon.**
+
 > **⚠️ Read the license before you use this software.**
 >
 > WonOS.Gui is part of WonOS, which is **proprietary, source-available
